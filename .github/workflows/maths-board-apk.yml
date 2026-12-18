@@ -1,0 +1,41 @@
+name: Maths Board APK
+
+on:
+  push:
+    branches: [ "maths-board-apk" ]
+    paths: [ "maths-board-app/**", ".github/workflows/maths-board-apk.yml" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Build APK
+        working-directory: maths-board-app
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Rename
+        run: |
+          mkdir -p out
+          cp maths-board-app/app/build/outputs/apk/debug/app-debug.apk out/Ganit-Board-10.apk
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ganit-Board-10
+          path: out/Ganit-Board-10.apk
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="ganit-board-v${{ github.run_number }}"
+          gh release create "$TAG" out/Ganit-Board-10.apk --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Ganit Board 10 - build ${{ github.run_number }}" --notes "Hindi maths smart board APK (phone + Android TV)."
