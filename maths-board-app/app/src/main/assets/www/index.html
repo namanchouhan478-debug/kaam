@@ -217,6 +217,11 @@ h2 .tag{display:inline-block;font-size:.62em;padding:.05em .55em;border-radius:9
 .blank.filled{border-bottom:3px solid var(--chalk-g);color:var(--chalk-g);font-weight:700;background:rgba(123,224,160,.12);border-radius:6px 6px 0 0}
 #paper .blank{display:inline-block;min-width:3em;border-bottom:2px solid #1b7a3a;color:#1b7a3a;font-weight:700;padding:0 .3em}
 
+
+/* 6-शब्द lines */
+.ln{display:block}
+.ln.c{padding-left:1.6em}
+.fbox li .ln.c,.pfm .ln.c{padding-left:1.2em}
 /* steps */
 .s{font-size:var(--step);line-height:1.6;margin:.2em 0;display:none;position:relative;padding-left:2.2em}
 .s.show{display:block}
@@ -4849,7 +4854,106 @@ function renderChips(secIdx){
   chipsEl.innerHTML=SECTIONS[secIdx].items.map(it=>`<button class="chip${it.kc?' k-'+it.kc:''}${it.sample?' smp':''}${it.paper?' pp':''}" data-g="${it.g}" aria-label="${it.head||it.chip}">${it.label}</button>`).join('');
   chipsEl.querySelectorAll('.chip').forEach(c=>c.onclick=()=>load(+c.dataset.g));
 }
-const stepHTML=(s,j)=>`<div class="s ${s[0]}"><span class="n">${s[0]==='a'?'✓':j+1}</span><span class="tip"></span><span class="w">${s[1]}</span></div>`;
+/* ---- 6-शब्द नियम: हर line में 6 से ज़्यादा शब्द नहीं, एक line में एक ही "=" ---- */
+const LN=(function(){
+  const MAXW=6;
+  const OPS=new Set(['+','−','-','×','÷','±']);
+  const NUMN=new Set(['अध्याय','प्रश्न','प्रश्नावली','उदाहरण','पेपर','प्र.','आकृति','प्रमेय','वर्ष']);
+  const REL=new Set(['⇒','⟹','→','∴','∵','⇔']);
+  const CMP=new Set(['≈','<','>','≤','≥','~','∼','≅','≠','&lt;','&gt;']);
+  const AND=new Set(['और','तथा','या']);
+  const SOFT=new Set(['इसलिए','अतः','तो','जहाँ','लेकिन','परंतु','परन्तु','यदि','जब','क्योंकि']);
+  const POST=new Set(['का','की','के','में','से','को','पर','ने','है','हैं','था','थे','थी','होता','होती','होते','हो','गया','गई','गए','दो','भी','ही','तक']);
+  const UNIT=/^(cm|m|km|mm|cm²|m²|km²|mm²|cm³|m³|mm³|l|ml|kg|g|°|मीटर|सेमी|रु\.?|₹|लीटर|डिग्री|वर्ष|घंटे|मिनट|सेकंड|मात्रक|वर्ग)[.,;:।)]*$/;
+  function tokens(html){
+    const out=[];let cur='',d=0,i=0;
+    while(i<html.length){const ch=html[i];
+      if(ch==='<'&&/[a-zA-Z\/!]/.test(html[i+1]||'')){const j=html.indexOf('>',i);if(j<0){cur+=html.slice(i);break}
+        const tag=html.slice(i,j+1);cur+=tag;
+        if(/^<\//.test(tag))d=Math.max(0,d-1);else if(!/\/>$/.test(tag)&&!/^<(br|img|hr|wbr|input)\b/i.test(tag))d++;
+        i=j+1;continue}
+      if((ch===' '||ch==='\u00a0'||ch==='\n')&&d===0){if(cur)out.push(cur);cur='';i++;continue}
+      cur+=ch;i++}
+    if(cur)out.push(cur);return out}
+  const plain=t=>t.replace(/<[^>]+>/g,'');
+  const P=t=>plain(t).trim();
+  function wt(t){const p=P(t);if(!/[\p{L}\p{N}]/u.test(p))return 0;
+    if(/<span class="(f|r)"/.test(t))return 1;
+    if(/[\u0900-\u097F]/.test(p))return 1;
+    const q=p.replace(/[(),.;:।]/g,'');
+    if(/^[\d.]+$/.test(q))return 1;
+    return q.length<=2?0.5:1}
+  const W=a=>a.reduce((n,t)=>n+wt(t),0);
+  const isEq=t=>P(t)==='=';
+  const eqN=a=>a.filter(isEq).length;
+  const cEnd=t=>/[,;:।—·]$/.test(P(t));
+  const first=a=>P(a[0]||'');
+  /* किसी जगह से नई line शुरू करना कितना अच्छा है */
+  function score(a,i){const t=P(a[i]),p=P(a[i-1]||'');
+    if(i<=0||i>=a.length)return -1;
+    let dep=0;for(let j=0;j<i;j++){const q=P(a[j]);dep+=(q.match(/\(/g)||[]).length-(q.match(/\)/g)||[]).length}
+    if(dep>0)return 0;
+    if(UNIT.test(t)||/^[)\],.;:।]/.test(t)||POST.has(t))return 0;
+    if(isEq(a[i])||CMP.has(t))return 3;
+    if(AND.has(t))return 2;
+    if(cEnd(a[i-1])||REL.has(t)||SOFT.has(t))return 3;
+    if(OPS.has(t))return 2;
+    if(/^\(/.test(t)&&t.length>1)return 2;
+    if(OPS.has(p)||isEq(a[i-1])||REL.has(p)||/\($/.test(p)||NUMN.has(p))return 0;
+    return 1}
+  /* लंबे टुकड़े को ≤6 शब्दों की lines में बाँटो */
+  function cut(a){
+    if(W(a)<=MAXW)return [a];
+    const k=Math.ceil(W(a)/MAXW),target=W(a)/k;let best=-1,bv=-1e9,acc=0;
+    for(let i=1;i<a.length;i++){acc+=wt(a[i-1]);const L=acc,R=W(a)-acc;if(L>MAXW+2+1e-9)break;
+      const s=score(a,i);if(s<=0||L<1.5)continue;
+      const v=s*2.2-Math.abs(L-target)*1.1-(R<=1&&R>0?6:0)-(L>MAXW+1e-9?8:0);
+      if(v>bv){bv=v;best=i}}
+    if(best<0){
+      if(W(a)<=MAXW+2)return [a]; /* कोष्ठक के बीच से नहीं तोड़ते */
+      acc=0;for(let i=1;i<a.length;i++){acc+=wt(a[i-1]);if(acc+wt(a[i])>MAXW){best=i;break}}if(best<0)return [a]}
+    return [a.slice(0,best)].concat(cut(a.slice(best)))}
+  function split(html){
+    if(typeof html!=='string'||/<(table|div|ul|ol|svg|br)\b/i.test(html))return null;
+    const a=tokens(html);if(W(a)<=MAXW&&eqN(a)<=1)return null;
+    /* 1) clauses */
+    const cl=[];let c=[];
+    a.forEach((t,i)=>{const p=P(t);
+      if(c.length&&(REL.has(p)||(SOFT.has(p)&&W(c)>0)))  {cl.push(c);c=[]}
+      c.push(t);if(cEnd(t)&&i<a.length-1){cl.push(c);c=[]}});
+    if(c.length)cl.push(c);
+    /* 2) "=" की chain: दूसरा "=" हमेशा नीचे */
+    const seg=[];
+    cl.forEach(x=>{let s=[],seen=0;x.forEach(t=>{
+      if(isEq(t)){if(seen&&s.length){
+        /* "और"/"(" से नया हिस्सा शुरू हुआ हो तो वहीं से तोड़ो, वरना "=" नीचे */
+        let k=-1;for(let j=s.length-1;j>0;j--){if(isEq(s[j]))break;const q=P(s[j]);const rest=s.slice(j),open=rest.reduce((n,x)=>{const z=P(x);return n+(z.match(/\(/g)||[]).length-(z.match(/\)/g)||[]).length},0);
+          if((AND.has(q)&&rest.some(x=>/[\u0900-\u097F]/.test(P(x))))||(/^\(/.test(q)&&(open>0||rest.some(x=>/[\u0900-\u097F]/.test(P(x)))))){k=j;break}}
+        if(k>0){seg.push(s.slice(0,k));s=s.slice(k)}else{seg.push(s);s=[]}}
+        seen++}
+      s.push(t)});if(s.length)seg.push(s)});
+    /* 3) lines बनाओ */
+    let lines=[];
+    seg.forEach(s=>{cut(s).forEach(part=>{
+      const L=lines[lines.length-1];const f=first(part);
+      const ok=L&&!/[;।]$/.test(P(L[L.length-1]))&&!isEq(part[0])&&!REL.has(f)&&!OPS.has(f)&&W(L)+W(part)<=MAXW&&eqN(L)+eqN(part)<=1&&!(OPS.has(first(L))&&eqN(part));
+      if(ok)lines[lines.length-1]=L.concat(part);else lines.push(part)})});
+    /* 4) operator से शुरू होने वाली line में "=" नहीं: "=" को नीचे करो */
+    const L2=[];lines.forEach(l=>{if((OPS.has(first(l)))&&eqN(l)){const k=l.findIndex(isEq);L2.push(l.slice(0,k),l.slice(k))}else L2.push(l)});lines=L2.filter(l=>l.length);
+    /* 5) अकेला बचा शब्द: पिछली line से जोड़ो या बराबर बाँटो */
+    for(let i=lines.length-1;i>0;i--){const A=lines[i-1],B=lines[i];
+      if(W(B)<=1&&!isEq(B[0])&&!REL.has(first(B))&&!OPS.has(first(B))){
+        if(W(A)+W(B)<=MAXW&&eqN(A)+eqN(B)<=1){lines.splice(i-1,2,A.concat(B));continue}
+        const all=A.concat(B);let bi=-1,bv=-1e9;
+        for(let j=1;j<A.length;j++){const s=score(all,j),l=W(all.slice(0,j)),r=W(all.slice(j));if(s<=0||l>MAXW||r>MAXW||eqN(all.slice(j))+0>1)continue;const v=s-Math.abs(l-r)*.6;if(v>bv){bv=v;bi=j}}
+        if(bi>0)lines.splice(i-1,2,all.slice(0,bi),all.slice(bi))}}
+    if(lines.length<2)return null;
+    return lines.map(x=>x.join(' '))}
+  function html(src){const ls=split(src);if(!ls)return src;
+    return ls.map((x,i)=>{const f=P(x).charAt(0);const c=i>0&&(f==='='||OPS.has(f)||REL.has(f))?' c':'';return `<span class="ln${c}">${x}</span>`}).join(' ')}
+  return {split,html,W:s=>W(tokens(s))};
+})();
+const stepHTML=(s,j)=>`<div class="s ${s[0]}"><span class="n">${s[0]==='a'?'✓':j+1}</span><span class="tip"></span><span class="w">${LN.html(s[1])}</span></div>`;
 function clearFx(){fx.forEach(clearTimeout);fx=[];board.querySelectorAll('.spark').forEach(e=>e.remove())}
 function headHTML(it){
   const sec=SECTIONS[it.sec];
@@ -4864,7 +4968,7 @@ function load(g,silent){
   P={};(it.live&&it.live.vars||[]).forEach(v=>P[v.k]=v.v);
   board.classList.remove('swap');board.classList.toggle('intro',SECTIONS[it.sec].id==='p');
   const steps=it.s.map((s,j)=>stepHTML(s,j)).join('');
-  const fl=(typeof fmList==='function')?fmList(it):null;const fb=fl?`<details class="fbox" open><summary>📘 ज़रूरी सूत्र</summary><ul>${fl.map(x=>`<li>${x}</li>`).join('')}</ul></details>`:'';
+  const fl=(typeof fmList==='function')?fmList(it):null;const fb=fl?`<details class="fbox" open><summary>📘 ज़रूरी सूत्र</summary><ul>${fl.map(x=>`<li>${LN.html(x)}</li>`).join('')}</ul></details>`:'';
   const fg=it.fig?`<div class="figbox"><svg class="fig" viewBox="0 0 520 380" role="img" aria-label="${it.fig.cap||'आकृति'}">${sceneSVG(it.fig.scene())}</svg><div class="figcap">${it.fig.cap||'आकृति'}</div></div>`:'';
   board.innerHTML='<canvas id="cv"></canvas>'+headHTML(it)+(hasLive(it)?`<div class="lgrid${it.live.scene&&!it.live.pdfOnly?'':' nofig'}">${liveHTML(it)}<div class="steps">${steps}</div></div>`:(fg||fb)?`<div class="fgrid"><div class="steps">${steps}</div><div class="side">${fg}${fb}</div></div>`:`<div class="steps solo">${steps}</div>`);
   board.querySelectorAll('.figbox svg').forEach(fitSVG);
@@ -4949,8 +5053,8 @@ function buildPaper(){
       const p={};(it.live&&it.live.vars||[]).forEach(v=>p[v.k]=v.v);const st=stepState(it,it.s.length);st.hl=[];
       let fig='';const sc=it.fig?it.fig.scene():(it.live&&it.live.scene?it.live.scene(p,st):null);if(sc){try{fig=`<div class="pfig"><svg class="fig" viewBox="0 0 520 380">${sceneSVG(sc)}</svg><div class="cap2">${it.fig&&it.fig.cap||'आकृति'}${it.head?' · '+it.head:''}</div></div>`}catch(e){}}
       const opts=it.opts?`<div class="popts hw">${it.opts.map((o,i)=>`<span class="${'ABCD'[i]===it.ans?'right':''}">(${'ABCD'[i]}) ${o}</span>`).join('')}</div>`:'';
-      const steps=it.s.map(s=>`<div class="ps ${s[0]}">${s[1]}</div>`).join('');
-      const fl=(typeof fmList==='function')?fmList(it):null;const pf=fl?`<div class="pfm"><b>📘 ज़रूरी सूत्र</b>${fl.map(x=>`<div>• ${x}</div>`).join('')}</div>`:'';
+      const steps=it.s.map(s=>`<div class="ps ${s[0]}">${LN.html(s[1])}</div>`).join('');
+      const fl=(typeof fmList==='function')?fmList(it):null;const pf=fl?`<div class="pfm"><b>📘 ज़रूरी सूत्र</b>${fl.map(x=>`<div>• ${LN.html(x)}</div>`).join('')}</div>`:'';
       const sideP=(fig||pf)?`<div class="pside">${fig}${pf}</div>`:'';
       parts.push(`<div class="pq ruled">${it.paper?'<div class="ppt">⭐ '+it.paper+'</div>':''}<h3 class="hw">${it.kind?'<span class="kind k-'+it.kc+'">'+it.kind+'</span>':''}${it.head?'<span class="qt">'+it.head+'</span>':''}${it.q.split('<span class="blank"></span>').map((x,i,a)=>i<a.length-1?x+'<span class="blank">'+(it.fills?it.fills[i]:(it.fill||''))+'</span>':x).join('')}</h3>${opts}<div class="pbody"><div class="psteps hw">${steps}</div>${sideP}</div></div>`);
     });
